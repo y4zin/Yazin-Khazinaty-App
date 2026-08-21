@@ -29,7 +29,7 @@ function context(): TrpcContext {
   };
 }
 
-describe("preferences location persistence", () => {
+describe("preferences persistence", () => {
   beforeEach(() => { state.stored = null; });
 
   it("saves locationEnabled and returns the same value on the next preferences read", async () => {
@@ -37,5 +37,14 @@ describe("preferences location persistence", () => {
     await caller.preferences.save({ appName: "خزينتي", defaultView: "list", autoLockMinutes: 15, language: "ar", locationEnabled: 0 });
     const preferences = await caller.preferences.get();
     expect(preferences.locationEnabled).toBe(0);
+  });
+
+  it("saves the encrypted recovery bundle and returns it without exposing any vault value", async () => {
+    const caller = appRouter.createCaller(context());
+    const vaultRecoveryJson = JSON.stringify({ version: 1, entries: [{ encryptedValue: "cipher", cryptoIv: "iv", cryptoSalt: "salt" }] });
+    await caller.preferences.save({ appName: "خزينتي", defaultView: "list", autoLockMinutes: 15, language: "ar", vaultRecoveryJson });
+    const preferences = await caller.preferences.get();
+    expect(preferences.vaultRecoveryJson).toBe(vaultRecoveryJson);
+    expect(preferences.vaultRecoveryJson).not.toContain("Vault-Passphrase");
   });
 });

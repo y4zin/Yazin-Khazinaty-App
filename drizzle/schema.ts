@@ -161,6 +161,7 @@ export const userPreferences = mysqlTable("userPreferences", {
   language: varchar("language", { length: 8 }).notNull().default("ar"),
   guideDismissed: int("guideDismissed").notNull().default(0),
   locationEnabled: int("locationEnabled").notNull().default(1),
+  vaultRecoveryJson: text("vaultRecoveryJson"),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 

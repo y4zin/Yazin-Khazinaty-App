@@ -39,6 +39,34 @@ export async function decryptVaultValue(ciphertext: string, iv: string, salt: st
   return new TextDecoder().decode(clear);
 }
 
+type RecoveryEnvelope = { encryptedValue: string; cryptoIv: string; cryptoSalt: string };
+type RecoveryBundle = { version: 1; entries: RecoveryEnvelope[] };
+
+function createRecoveryCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  const characters = Array.from(bytes, byte => alphabet[byte % alphabet.length]).join("");
+  return `${characters.slice(0, 5)}-${characters.slice(5)}`;
+}
+
+/** لا تحفظ كلمة المرور ولا رموز الاسترداد؛ كل رمز يغلفها بقفل AES-GCM مستقل. */
+export async function createVaultRecoveryBundle(masterPassword: string, count = 5) {
+  if (masterPassword.length < 8) throw new Error("اجعل رمز الخزنة 8 أحرف على الأقل.");
+  const codes = Array.from({ length: count }, createRecoveryCode);
+  const entries = await Promise.all(codes.map(async code => encryptVaultValue(masterPassword, code)));
+  return { codes, serializedBundle: JSON.stringify({ version: 1, entries } satisfies RecoveryBundle) };
+}
+
+export async function recoverVaultPassphrase(serializedBundle: string, recoveryCode: string) {
+  let bundle: RecoveryBundle;
+  try { bundle = JSON.parse(serializedBundle) as RecoveryBundle; } catch { throw new Error("سجل الاسترداد غير صالح."); }
+  if (bundle.version !== 1 || !Array.isArray(bundle.entries)) throw new Error("سجل الاسترداد غير صالح.");
+  for (const entry of bundle.entries) {
+    try { return await decryptVaultValue(entry.encryptedValue, entry.cryptoIv, entry.cryptoSalt, recoveryCode.trim().toUpperCase()); } catch { /* جرّب الغلاف التالي */ }
+  }
+  throw new Error("رمز الاسترداد غير صحيح أو لم يعد صالحاً.");
+}
+
 export function maskSensitiveValue(value: string, kind: string) {
   const normalized = value.trim();
   if (!normalized) return "••••••••";
