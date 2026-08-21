@@ -2,6 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   bookmarks,
+  calendarEvents,
   categories,
   emailAccounts,
   storedFiles,
@@ -230,6 +231,37 @@ export const appRouter = router({
     }),
   }),
 
+  calendar: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select().from(calendarEvents).where(eq(calendarEvents.userId, ctx.user.id)).orderBy(calendarEvents.eventDate);
+    }),
+    create: protectedProcedure.input(z.object({
+      title: z.string().trim().min(1).max(220), details: z.string().trim().max(5000).nullable().optional(),
+      eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      type: z.enum(["event", "reminder", "appointment", "birthday"]).default("event"), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#7C6CFA"), categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(calendarEvents).values({ ...input, userId: ctx.user.id, details: input.details ?? null, endDate: input.endDate ?? null, categoryId: categoryIdField(input.categoryId) });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(z.object({
+      id: z.number().int().positive(), title: z.string().trim().min(1).max(220), details: z.string().trim().max(5000).nullable().optional(),
+      eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      type: z.enum(["event", "reminder", "appointment", "birthday"]), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/), categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(calendarEvents, ctx.user.id, input.id);
+      await db.update(calendarEvents).set({ title: input.title, details: input.details ?? null, eventDate: input.eventDate, endDate: input.endDate ?? null, type: input.type, color: input.color, categoryId: categoryIdField(input.categoryId) }).where(and(eq(calendarEvents.id, input.id), eq(calendarEvents.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(calendarEvents).where(and(eq(calendarEvents.id, input.id), eq(calendarEvents.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
   trips: router({
     list: protectedProcedure.query(async ({ ctx }) => {
       const db = await requireDb();
@@ -323,6 +355,59 @@ export const appRouter = router({
     }),
   }),
 
+  backup: router({
+    export: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      const [categoryRows, emailRows, bookmarkRows, taskRows, tripRows, eventRows, fileRows] = await Promise.all([
+        db.select().from(categories).where(eq(categories.userId, ctx.user.id)),
+        db.select({ address: emailAccounts.address, loginName: emailAccounts.loginName, notes: emailAccounts.notes, categoryId: emailAccounts.categoryId }).from(emailAccounts).where(eq(emailAccounts.userId, ctx.user.id)),
+        db.select().from(bookmarks).where(eq(bookmarks.userId, ctx.user.id)),
+        db.select().from(tasks).where(eq(tasks.userId, ctx.user.id)),
+        db.select().from(trips).where(eq(trips.userId, ctx.user.id)),
+        db.select().from(calendarEvents).where(eq(calendarEvents.userId, ctx.user.id)),
+        db.select({ name: storedFiles.name, mimeType: storedFiles.mimeType, sizeBytes: storedFiles.sizeBytes, folder: storedFiles.folder, categoryId: storedFiles.categoryId }).from(storedFiles).where(eq(storedFiles.userId, ctx.user.id)),
+      ]);
+      const categoryById = new Map(categoryRows.map(item => [item.id, item.name]));
+      return {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        notice: "لا يحتوي هذا الملف على كلمات المرور أو قيم الخزنة أو بايتات الملفات.",
+        categories: categoryRows.map(({ id, userId, createdAt, updatedAt, ...item }) => item),
+        emails: emailRows.map(item => ({ ...item, categoryName: item.categoryId ? categoryById.get(item.categoryId) ?? null : null })),
+        bookmarks: bookmarkRows.map(item => ({ title: item.title, url: item.url, icon: item.icon, description: item.description, categoryName: item.categoryId ? categoryById.get(item.categoryId) ?? null : null })),
+        tasks: taskRows.map(item => ({ title: item.title, details: item.details, status: item.status, priority: item.priority, dueAt: item.dueAt?.toISOString() ?? null, categoryName: item.categoryId ? categoryById.get(item.categoryId) ?? null : null })),
+        trips: tripRows.map(item => ({ title: item.title, destination: item.destination, startDate: item.startDate, endDate: item.endDate, notes: item.notes, coverImageUrl: item.coverImageUrl, linksJson: item.linksJson, mediaJson: item.mediaJson, categoryName: item.categoryId ? categoryById.get(item.categoryId) ?? null : null })),
+        calendarEvents: eventRows.map(item => ({ title: item.title, details: item.details, eventDate: item.eventDate, endDate: item.endDate, type: item.type, color: item.color, categoryName: item.categoryId ? categoryById.get(item.categoryId) ?? null : null })),
+        fileManifest: fileRows.map(item => ({ ...item, categoryName: item.categoryId ? categoryById.get(item.categoryId) ?? null : null })),
+      };
+    }),
+    import: protectedProcedure.input(z.object({
+      version: z.number().optional(),
+      categories: z.array(categoryInput).max(100).default([]),
+      emails: z.array(z.object({ address: z.string().email().max(320), loginName: z.string().max(320).nullable().optional(), notes: z.string().max(5000).nullable().optional(), categoryName: z.string().max(120).nullable().optional() })).max(200).default([]),
+      bookmarks: z.array(z.object({ title: z.string().min(1).max(180), url: z.string().url().max(5000), icon: z.string().max(48).default("link"), description: z.string().max(1000).nullable().optional(), categoryName: z.string().max(120).nullable().optional() })).max(300).default([]),
+      tasks: z.array(z.object({ title: z.string().min(1).max(220), details: z.string().max(5000).nullable().optional(), status: z.enum(["pending", "in_progress", "completed"]).default("pending"), priority: z.enum(["low", "medium", "high"]).default("medium"), dueAt: z.string().nullable().optional(), categoryName: z.string().max(120).nullable().optional() })).max(300).default([]),
+      trips: z.array(z.object({ title: z.string().min(1).max(180), destination: z.string().min(1).max(220), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), notes: z.string().max(5000).nullable().optional(), coverImageUrl: z.string().url().max(5000).nullable().optional(), linksJson: z.string().max(30000).nullable().optional(), mediaJson: z.string().max(30000).nullable().optional(), categoryName: z.string().max(120).nullable().optional() })).max(100).default([]),
+      calendarEvents: z.array(z.object({ title: z.string().min(1).max(220), details: z.string().max(5000).nullable().optional(), eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), type: z.enum(["event", "reminder", "appointment", "birthday"]).default("event"), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#7C6CFA"), categoryName: z.string().max(120).nullable().optional() })).max(200).default([]),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      const currentCategories = await getCategories(ctx.user.id);
+      const categoryMap = new Map(currentCategories.map(item => [item.name.trim().toLocaleLowerCase("ar"), item.id]));
+      for (const item of input.categories) {
+        const key = item.name.trim().toLocaleLowerCase("ar");
+        if (!categoryMap.has(key)) { await db.insert(categories).values({ ...item, userId: ctx.user.id, description: item.description ?? null }); }
+      }
+      const refreshedCategories = await getCategories(ctx.user.id);
+      const resolveCategory = (name?: string | null) => name ? refreshedCategories.find(item => item.name.trim().toLocaleLowerCase("ar") === name.trim().toLocaleLowerCase("ar"))?.id ?? null : null;
+      for (const item of input.emails) await db.insert(emailAccounts).values({ userId: ctx.user.id, address: item.address, loginName: item.loginName ?? null, notes: item.notes ?? null, categoryId: resolveCategory(item.categoryName) });
+      for (const item of input.bookmarks) await db.insert(bookmarks).values({ userId: ctx.user.id, title: item.title, url: item.url, icon: item.icon, description: item.description ?? null, categoryId: resolveCategory(item.categoryName) });
+      for (const item of input.tasks) await db.insert(tasks).values({ userId: ctx.user.id, title: item.title, details: item.details ?? null, status: item.status, priority: item.priority, dueAt: toOptionalDate(item.dueAt), categoryId: resolveCategory(item.categoryName), completedAt: taskCompletedAt(item.status) });
+      for (const item of input.trips) await db.insert(trips).values({ userId: ctx.user.id, title: item.title, destination: item.destination, startDate: item.startDate, endDate: item.endDate, notes: item.notes ?? null, coverImageUrl: item.coverImageUrl ?? null, linksJson: item.linksJson ?? "[]", mediaJson: item.mediaJson ?? "[]", categoryId: resolveCategory(item.categoryName) });
+      for (const item of input.calendarEvents) await db.insert(calendarEvents).values({ userId: ctx.user.id, title: item.title, details: item.details ?? null, eventDate: item.eventDate, endDate: item.endDate ?? null, type: item.type, color: item.color, categoryId: resolveCategory(item.categoryName) });
+      return { success: true, imported: input.categories.length + input.emails.length + input.bookmarks.length + input.tasks.length + input.trips.length + input.calendarEvents.length };
+    }),
+  }),
+
   dashboard: router({
     overview: protectedProcedure.query(async ({ ctx }) => {
       const db = await requireDb();
@@ -346,10 +431,10 @@ export const appRouter = router({
       const needle = input.term.toLocaleLowerCase("ar");
       if (!needle) return [];
       const db = await requireDb();
-      const [emailRows, linkRows, fileRows, taskRows, tripRows, vaultRows] = await Promise.all([
+      const [emailRows, linkRows, fileRows, taskRows, tripRows, eventRows, vaultRows] = await Promise.all([
         db.select().from(emailAccounts).where(eq(emailAccounts.userId, ctx.user.id)), db.select().from(bookmarks).where(eq(bookmarks.userId, ctx.user.id)),
         db.select().from(storedFiles).where(eq(storedFiles.userId, ctx.user.id)), db.select().from(tasks).where(eq(tasks.userId, ctx.user.id)),
-        db.select().from(trips).where(eq(trips.userId, ctx.user.id)), db.select().from(vaultEntries).where(eq(vaultEntries.userId, ctx.user.id)),
+        db.select().from(trips).where(eq(trips.userId, ctx.user.id)), db.select().from(calendarEvents).where(eq(calendarEvents.userId, ctx.user.id)), db.select().from(vaultEntries).where(eq(vaultEntries.userId, ctx.user.id)),
       ]);
       const contains = (...values: Array<string | null | undefined>) => values.some(value => value?.toLocaleLowerCase("ar").includes(needle));
       return [
@@ -358,6 +443,7 @@ export const appRouter = router({
         ...fileRows.filter(item => contains(item.name, item.folder)).map(item => ({ id: item.id, type: "files", title: item.name, subtitle: item.folder, categoryId: item.categoryId })),
         ...taskRows.filter(item => contains(item.title, item.details)).map(item => ({ id: item.id, type: "tasks", title: item.title, subtitle: "مهمة", categoryId: item.categoryId })),
         ...tripRows.filter(item => contains(item.title, item.destination, item.notes)).map(item => ({ id: item.id, type: "trips", title: item.title, subtitle: item.destination, categoryId: item.categoryId })),
+        ...eventRows.filter(item => contains(item.title, item.details, item.eventDate)).map(item => ({ id: item.id, type: "calendar", title: item.title, subtitle: item.eventDate, categoryId: item.categoryId })),
         ...vaultRows.filter(item => contains(item.title, item.notes, item.kind)).map(item => ({ id: item.id, type: "vault", title: item.title, subtitle: "معلومة محمية", categoryId: item.categoryId })),
       ].slice(0, 20);
     }),

@@ -77,6 +77,20 @@ export const tasks = mysqlTable("tasks", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
+export const calendarEvents = mysqlTable("calendarEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  details: text("details"),
+  eventDate: varchar("eventDate", { length: 10 }).notNull(),
+  endDate: varchar("endDate", { length: 10 }),
+  type: mysqlEnum("type", ["event", "reminder", "appointment", "birthday"]).notNull().default("event"),
+  color: varchar("color", { length: 16 }).notNull().default("#7C6CFA"),
+  categoryId: int("categoryId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 export const trips = mysqlTable("trips", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId").notNull(),
@@ -123,6 +137,7 @@ export type EmailAccount = typeof emailAccounts.$inferSelect;
 export type Bookmark = typeof bookmarks.$inferSelect;
 export type StoredFile = typeof storedFiles.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
+export type CalendarEvent = typeof calendarEvents.$inferSelect;
 export type Trip = typeof trips.$inferSelect;
 export type VaultEntry = typeof vaultEntries.$inferSelect;
 export type UserPreference = typeof userPreferences.$inferSelect;
