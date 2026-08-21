@@ -1,16 +1,21 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { lazy, Suspense } from "react";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import Home from "./pages/Home";
+import { LanguageProvider } from "./contexts/LanguageContext";
 import NotFound from "./pages/NotFound";
+
+const Home = lazy(() => import("./pages/Home"));
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/calendar" component={Home} />
+      <Route path="/places" component={Home} />
+      <Route path="/memories" component={Home} />
       <Route path="/emails" component={Home} />
       <Route path="/links" component={Home} />
       <Route path="/files" component={Home} />
@@ -29,12 +34,14 @@ function Router() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider defaultTheme="light" switchable>
-        <TooltipProvider>
-          <Toaster richColors position="top-center" />
-          <Router />
-        </TooltipProvider>
-      </ThemeProvider>
+      <LanguageProvider>
+        <ThemeProvider defaultTheme="light" switchable>
+          <TooltipProvider>
+            <Toaster richColors position="top-center" />
+            <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f6f5fa] text-sm text-muted-foreground dark:bg-[#11121a]">نجهز خزينتك...</div>}><Router /></Suspense>
+          </TooltipProvider>
+        </ThemeProvider>
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }

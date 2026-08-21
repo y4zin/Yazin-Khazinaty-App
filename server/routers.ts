@@ -5,6 +5,8 @@ import {
   calendarEvents,
   categories,
   emailAccounts,
+  memories,
+  savedPlaces,
   storedFiles,
   tasks,
   trips,
@@ -19,6 +21,8 @@ import { getCategories, getPreferences, removeCategory, requireDb } from "./db";
 import { storagePut } from "./storage";
 import { assertRecordOwnership, taskCompletedAt } from "./domainGuards";
 import { isSafeFileName } from "./vaultCrypto";
+import { parseDateOnlyAtUtcNoon } from "./dateOnly";
+import { preferencesSaveInput } from "./preferencesInput";
 
 const categoryInput = z.object({
   name: z.string().trim().min(1).max(120),
@@ -33,11 +37,18 @@ const securePayload = z.object({
   cryptoSalt: z.string().min(1).max(96),
 });
 
+const placeInput = z.object({
+  name: z.string().trim().min(1).max(220), address: z.string().trim().max(5000).nullable().optional(), latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180),
+  kind: z.enum(["home", "work", "favorite", "restaurant", "travel", "custom"]).default("custom"), notes: z.string().trim().max(5000).nullable().optional(), tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]), categoryId: z.number().int().positive().nullable().optional(),
+});
+
+const memoryInput = z.object({
+  title: z.string().trim().min(1).max(220), body: z.string().trim().max(5000).nullable().optional(), memoryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  media: z.array(z.object({ name: z.string().trim().min(1).max(255), url: z.string().url().max(5000), mimeType: z.string().max(160) })).max(30).default([]), folder: z.string().trim().min(1).max(180).default("ذكريات عامة"), mood: z.enum(["joy", "calm", "love", "achievement", "reflection"]).default("joy"), placeId: z.number().int().positive().nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
+});
+
 function toOptionalDate(value?: string | null) {
-  if (!value) return null;
-  const result = new Date(value);
-  if (Number.isNaN(result.getTime())) throw new Error("تاريخ الاستحقاق غير صالح.");
-  return result;
+  return parseDateOnlyAtUtcNoon(value);
 }
 
 function categoryIdField(value?: number | null) {
@@ -262,6 +273,54 @@ export const appRouter = router({
     }),
   }),
 
+  places: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select().from(savedPlaces).where(eq(savedPlaces.userId, ctx.user.id)).orderBy(desc(savedPlaces.createdAt));
+    }),
+    create: protectedProcedure.input(placeInput).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${input.latitude},${input.longitude}`;
+      await db.insert(savedPlaces).values({ userId: ctx.user.id, name: input.name, address: input.address ?? null, latitude: String(input.latitude), longitude: String(input.longitude), kind: input.kind, notes: input.notes ?? null, tagsJson: JSON.stringify(input.tags), googleMapsUrl, categoryId: categoryIdField(input.categoryId) });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(placeInput.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(savedPlaces, ctx.user.id, input.id);
+      const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${input.latitude},${input.longitude}`;
+      await db.update(savedPlaces).set({ name: input.name, address: input.address ?? null, latitude: String(input.latitude), longitude: String(input.longitude), kind: input.kind, notes: input.notes ?? null, tagsJson: JSON.stringify(input.tags), googleMapsUrl, categoryId: categoryIdField(input.categoryId) }).where(and(eq(savedPlaces.id, input.id), eq(savedPlaces.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(savedPlaces).where(and(eq(savedPlaces.id, input.id), eq(savedPlaces.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
+  memories: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select().from(memories).where(eq(memories.userId, ctx.user.id)).orderBy(desc(memories.memoryDate));
+    }),
+    create: protectedProcedure.input(memoryInput).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(memories).values({ userId: ctx.user.id, title: input.title, body: input.body ?? null, memoryDate: input.memoryDate, mediaJson: JSON.stringify(input.media), folder: input.folder, mood: input.mood, placeId: input.placeId ?? null, categoryId: categoryIdField(input.categoryId) });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(memoryInput.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(memories, ctx.user.id, input.id);
+      await db.update(memories).set({ title: input.title, body: input.body ?? null, memoryDate: input.memoryDate, mediaJson: JSON.stringify(input.media), folder: input.folder, mood: input.mood, placeId: input.placeId ?? null, categoryId: categoryIdField(input.categoryId) }).where(and(eq(memories.id, input.id), eq(memories.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(memories).where(and(eq(memories.id, input.id), eq(memories.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
   trips: router({
     list: protectedProcedure.query(async ({ ctx }) => {
       const db = await requireDb();
@@ -346,9 +405,7 @@ export const appRouter = router({
 
   preferences: router({
     get: protectedProcedure.query(({ ctx }) => getPreferences(ctx.user.id)),
-    save: protectedProcedure.input(z.object({
-      appName: z.string().trim().min(1).max(120), defaultView: z.enum(["list", "kanban"]), autoLockMinutes: z.number().int().min(1).max(120),
-    })).mutation(async ({ ctx, input }) => {
+    save: protectedProcedure.input(preferencesSaveInput).mutation(async ({ ctx, input }) => {
       const db = await requireDb();
       await db.insert(userPreferences).values({ userId: ctx.user.id, ...input }).onDuplicateKeyUpdate({ set: { ...input } });
       return { success: true };

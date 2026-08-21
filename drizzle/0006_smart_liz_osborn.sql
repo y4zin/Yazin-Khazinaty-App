@@ -1,0 +1,1 @@
+ALTER TABLE `userPreferences` ADD `locationEnabled` int DEFAULT 1 NOT NULL;

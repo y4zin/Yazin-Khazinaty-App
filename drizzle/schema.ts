@@ -91,6 +91,37 @@ export const calendarEvents = mysqlTable("calendarEvents", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
+export const savedPlaces = mysqlTable("savedPlaces", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  name: varchar("name", { length: 220 }).notNull(),
+  address: text("address"),
+  latitude: varchar("latitude", { length: 32 }).notNull(),
+  longitude: varchar("longitude", { length: 32 }).notNull(),
+  kind: mysqlEnum("kind", ["home", "work", "favorite", "restaurant", "travel", "custom"]).notNull().default("custom"),
+  notes: text("notes"),
+  tagsJson: text("tagsJson"),
+  googleMapsUrl: text("googleMapsUrl"),
+  categoryId: int("categoryId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const memories = mysqlTable("memories", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  body: text("body"),
+  memoryDate: varchar("memoryDate", { length: 10 }).notNull(),
+  mediaJson: text("mediaJson"),
+  folder: varchar("folder", { length: 180 }).notNull().default("ذكريات عامة"),
+  mood: mysqlEnum("mood", ["joy", "calm", "love", "achievement", "reflection"]).notNull().default("joy"),
+  placeId: int("placeId"),
+  categoryId: int("categoryId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 export const trips = mysqlTable("trips", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId").notNull(),
@@ -127,6 +158,9 @@ export const userPreferences = mysqlTable("userPreferences", {
   appName: varchar("appName", { length: 120 }).notNull().default("خزينتي"),
   defaultView: mysqlEnum("defaultView", ["list", "kanban"]).notNull().default("list"),
   autoLockMinutes: int("autoLockMinutes").notNull().default(15),
+  language: varchar("language", { length: 8 }).notNull().default("ar"),
+  guideDismissed: int("guideDismissed").notNull().default(0),
+  locationEnabled: int("locationEnabled").notNull().default(1),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
@@ -138,6 +172,8 @@ export type Bookmark = typeof bookmarks.$inferSelect;
 export type StoredFile = typeof storedFiles.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type CalendarEvent = typeof calendarEvents.$inferSelect;
+export type SavedPlace = typeof savedPlaces.$inferSelect;
+export type Memory = typeof memories.$inferSelect;
 export type Trip = typeof trips.$inferSelect;
 export type VaultEntry = typeof vaultEntries.$inferSelect;
 export type UserPreference = typeof userPreferences.$inferSelect;

@@ -29,6 +29,27 @@
       "when": 1787334388057,
       "tag": "0003_steady_exodus",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1787337302651,
+      "tag": "0004_mature_gamma_corps",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1787337652806,
+      "tag": "0005_wise_shocker",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1787338268246,
+      "tag": "0006_smart_liz_osborn",
+      "breakpoints": true
     }
   ]
 }
