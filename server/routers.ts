@@ -1,28 +1,367 @@
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import {
+  bookmarks,
+  categories,
+  emailAccounts,
+  storedFiles,
+  tasks,
+  trips,
+  userPreferences,
+  vaultEntries,
+} from "../drizzle/schema";
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { getCategories, getPreferences, removeCategory, requireDb } from "./db";
+import { storagePut } from "./storage";
+import { assertRecordOwnership, taskCompletedAt } from "./domainGuards";
+import { isSafeFileName } from "./vaultCrypto";
+
+const categoryInput = z.object({
+  name: z.string().trim().min(1).max(120),
+  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#7C6CFA"),
+  icon: z.string().trim().min(1).max(48).default("tag"),
+  description: z.string().trim().max(1000).nullable().optional(),
+});
+
+const securePayload = z.object({
+  encryptedValue: z.string().min(1),
+  cryptoIv: z.string().min(1).max(96),
+  cryptoSalt: z.string().min(1).max(96),
+});
+
+function toOptionalDate(value?: string | null) {
+  if (!value) return null;
+  const result = new Date(value);
+  if (Number.isNaN(result.getTime())) throw new Error("تاريخ الاستحقاق غير صالح.");
+  return result;
+}
+
+function categoryIdField(value?: number | null) {
+  return value && value > 0 ? value : null;
+}
+
+async function ownedRow(
+  table: any,
+  userId: number,
+  id: number,
+) {
+  const db = await requireDb();
+  const rows = await db.select().from(table).where(and(eq(table.id, id), eq(table.userId, userId))).limit(1);
+  if (!rows[0]) throw new Error("العنصر المطلوب غير موجود أو لا تملك صلاحية الوصول إليه.");
+  assertRecordOwnership(userId, rows[0].userId);
+  return rows[0];
+}
 
 export const appRouter = router({
-    // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
-      return {
-        success: true,
-      } as const;
+      ctx.res.clearCookie(COOKIE_NAME, { ...getSessionCookieOptions(ctx.req), maxAge: -1 });
+      return { success: true } as const;
     }),
   }),
 
-  // TODO: add feature routers here, e.g.
-  // todo: router({
-  //   list: protectedProcedure.query(({ ctx }) =>
-  //     db.getUserTodos(ctx.user.id)
-  //   ),
-  // }),
+  categories: router({
+    list: protectedProcedure.query(({ ctx }) => getCategories(ctx.user.id)),
+    create: protectedProcedure.input(categoryInput).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(categories).values({ ...input, userId: ctx.user.id, description: input.description ?? null });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(categoryInput.extend({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(categories, ctx.user.id, input.id);
+      await db.update(categories).set({ name: input.name, color: input.color, icon: input.icon, description: input.description ?? null }).where(and(eq(categories.id, input.id), eq(categories.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(({ ctx, input }) =>
+      removeCategory(ctx.user.id, input.id).then(() => ({ success: true })),
+    ),
+  }),
+
+  emails: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select({
+        id: emailAccounts.id, address: emailAccounts.address, loginName: emailAccounts.loginName,
+        notes: emailAccounts.notes, categoryId: emailAccounts.categoryId, createdAt: emailAccounts.createdAt,
+        updatedAt: emailAccounts.updatedAt, hasSecret: emailAccounts.encryptedPassword,
+      }).from(emailAccounts).where(eq(emailAccounts.userId, ctx.user.id)).orderBy(desc(emailAccounts.createdAt));
+    }),
+    getSecret: protectedProcedure.input(z.object({ id: z.number().int().positive() })).query(({ ctx, input }) =>
+      ownedRow(emailAccounts, ctx.user.id, input.id),
+    ),
+    create: protectedProcedure.input(z.object({
+      address: z.string().email().max(320), loginName: z.string().trim().max(320).nullable().optional(),
+      notes: z.string().trim().max(5000).nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
+      secret: securePayload.nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(emailAccounts).values({
+        userId: ctx.user.id, address: input.address, loginName: input.loginName ?? null, notes: input.notes ?? null,
+        categoryId: categoryIdField(input.categoryId), encryptedPassword: input.secret?.encryptedValue ?? null,
+        cryptoIv: input.secret?.cryptoIv ?? null, cryptoSalt: input.secret?.cryptoSalt ?? null,
+      });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(z.object({
+      id: z.number().int().positive(), address: z.string().email().max(320), loginName: z.string().trim().max(320).nullable().optional(),
+      notes: z.string().trim().max(5000).nullable().optional(), categoryId: z.number().int().positive().nullable().optional(), secret: securePayload.optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(emailAccounts, ctx.user.id, input.id);
+      const basic = { address: input.address, loginName: input.loginName ?? null, notes: input.notes ?? null, categoryId: categoryIdField(input.categoryId) };
+      if (input.secret) {
+        await db.update(emailAccounts).set({ ...basic, encryptedPassword: input.secret.encryptedValue, cryptoIv: input.secret.cryptoIv, cryptoSalt: input.secret.cryptoSalt }).where(and(eq(emailAccounts.id, input.id), eq(emailAccounts.userId, ctx.user.id)));
+      } else {
+        await db.update(emailAccounts).set(basic).where(and(eq(emailAccounts.id, input.id), eq(emailAccounts.userId, ctx.user.id)));
+      }
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(emailAccounts).where(and(eq(emailAccounts.id, input.id), eq(emailAccounts.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
+  bookmarks: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select().from(bookmarks).where(eq(bookmarks.userId, ctx.user.id)).orderBy(desc(bookmarks.createdAt));
+    }),
+    create: protectedProcedure.input(z.object({
+      title: z.string().trim().min(1).max(180), url: z.string().url().max(5000), icon: z.string().trim().max(48).default("link"),
+      description: z.string().trim().max(1000).nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(bookmarks).values({ ...input, userId: ctx.user.id, categoryId: categoryIdField(input.categoryId), description: input.description ?? null });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(z.object({
+      id: z.number().int().positive(), title: z.string().trim().min(1).max(180), url: z.string().url().max(5000), icon: z.string().trim().max(48).default("link"),
+      description: z.string().trim().max(1000).nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(bookmarks, ctx.user.id, input.id);
+      await db.update(bookmarks).set({ title: input.title, url: input.url, icon: input.icon, description: input.description ?? null, categoryId: categoryIdField(input.categoryId) }).where(and(eq(bookmarks.id, input.id), eq(bookmarks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(bookmarks).where(and(eq(bookmarks.id, input.id), eq(bookmarks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
+  files: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select().from(storedFiles).where(eq(storedFiles.userId, ctx.user.id)).orderBy(desc(storedFiles.createdAt));
+    }),
+    upload: protectedProcedure.input(z.object({
+      name: z.string().min(1).max(255), mimeType: z.string().max(160).default("application/octet-stream"),
+      folder: z.string().trim().min(1).max(180).default("عام"), categoryId: z.number().int().positive().nullable().optional(),
+      contentBase64: z.string().min(1).max(14000000),
+    })).mutation(async ({ ctx, input }) => {
+      const bytes = Buffer.from(input.contentBase64, "base64");
+      if (bytes.length > 10 * 1024 * 1024) throw new Error("الحد الأقصى للملف هو 10 ميغابايت.");
+      const safeName = isSafeFileName(input.name);
+      const saved = await storagePut(`${ctx.user.id}/vault/${Date.now()}-${safeName}`, bytes, input.mimeType);
+      const db = await requireDb();
+      await db.insert(storedFiles).values({
+        userId: ctx.user.id, name: input.name, storageKey: saved.key, fileUrl: saved.url, mimeType: input.mimeType,
+        sizeBytes: bytes.length, folder: input.folder, categoryId: categoryIdField(input.categoryId),
+      });
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(storedFiles).where(and(eq(storedFiles.id, input.id), eq(storedFiles.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    move: protectedProcedure.input(z.object({ id: z.number().int().positive(), name: z.string().trim().min(1).max(255), folder: z.string().trim().min(1).max(180), categoryId: z.number().int().positive().nullable().optional() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(storedFiles, ctx.user.id, input.id);
+      await db.update(storedFiles).set({ name: input.name, folder: input.folder, categoryId: categoryIdField(input.categoryId) }).where(and(eq(storedFiles.id, input.id), eq(storedFiles.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
+  tasks: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select().from(tasks).where(eq(tasks.userId, ctx.user.id)).orderBy(desc(tasks.createdAt));
+    }),
+    create: protectedProcedure.input(z.object({
+      title: z.string().trim().min(1).max(220), details: z.string().trim().max(5000).nullable().optional(),
+      status: z.enum(["pending", "in_progress", "completed"]).default("pending"), priority: z.enum(["low", "medium", "high"]).default("medium"),
+      dueAt: z.string().nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(tasks).values({
+        userId: ctx.user.id, title: input.title, details: input.details ?? null, status: input.status, priority: input.priority,
+        dueAt: toOptionalDate(input.dueAt), categoryId: categoryIdField(input.categoryId), completedAt: taskCompletedAt(input.status),
+      });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(z.object({
+      id: z.number().int().positive(), title: z.string().trim().min(1).max(220), details: z.string().trim().max(5000).nullable().optional(),
+      status: z.enum(["pending", "in_progress", "completed"]), priority: z.enum(["low", "medium", "high"]), dueAt: z.string().nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(tasks, ctx.user.id, input.id);
+      await db.update(tasks).set({ title: input.title, details: input.details ?? null, status: input.status, priority: input.priority, dueAt: toOptionalDate(input.dueAt), categoryId: categoryIdField(input.categoryId), completedAt: taskCompletedAt(input.status) }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    updateStatus: protectedProcedure.input(z.object({ id: z.number().int().positive(), status: z.enum(["pending", "in_progress", "completed"]) })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.update(tasks).set({ status: input.status, completedAt: taskCompletedAt(input.status) }).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(tasks).where(and(eq(tasks.id, input.id), eq(tasks.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
+  trips: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select().from(trips).where(eq(trips.userId, ctx.user.id)).orderBy(desc(trips.startDate));
+    }),
+    create: protectedProcedure.input(z.object({
+      title: z.string().trim().min(1).max(180), destination: z.string().trim().min(1).max(220),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      notes: z.string().trim().max(5000).nullable().optional(), coverImageUrl: z.string().url().max(5000).nullable().optional(),
+      links: z.array(z.object({ title: z.string().trim().min(1).max(140), url: z.string().url().max(5000) })).max(20).default([]),
+      media: z.array(z.object({ name: z.string().trim().min(1).max(255), url: z.string().url().max(5000), mimeType: z.string().max(160).default("application/octet-stream") })).max(16).default([]),
+      categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(trips).values({
+        userId: ctx.user.id, title: input.title, destination: input.destination, startDate: input.startDate, endDate: input.endDate,
+        notes: input.notes ?? null, coverImageUrl: input.coverImageUrl ?? null, linksJson: JSON.stringify(input.links), mediaJson: JSON.stringify(input.media), categoryId: categoryIdField(input.categoryId),
+      });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(z.object({
+      id: z.number().int().positive(), title: z.string().trim().min(1).max(180), destination: z.string().trim().min(1).max(220),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), notes: z.string().trim().max(5000).nullable().optional(),
+      coverImageUrl: z.string().url().max(5000).nullable().optional(), links: z.array(z.object({ title: z.string().trim().min(1).max(140), url: z.string().url().max(5000) })).max(20).default([]),
+      media: z.array(z.object({ name: z.string().trim().min(1).max(255), url: z.string().url().max(5000), mimeType: z.string().max(160).default("application/octet-stream") })).max(16).default([]), categoryId: z.number().int().positive().nullable().optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(trips, ctx.user.id, input.id);
+      await db.update(trips).set({ title: input.title, destination: input.destination, startDate: input.startDate, endDate: input.endDate, notes: input.notes ?? null, coverImageUrl: input.coverImageUrl ?? null, linksJson: JSON.stringify(input.links), mediaJson: JSON.stringify(input.media), categoryId: categoryIdField(input.categoryId) }).where(and(eq(trips.id, input.id), eq(trips.userId, ctx.user.id)));
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(trips).where(and(eq(trips.id, input.id), eq(trips.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
+  vault: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      return db.select({
+        id: vaultEntries.id, title: vaultEntries.title, kind: vaultEntries.kind, maskedValue: vaultEntries.maskedValue,
+        notes: vaultEntries.notes, categoryId: vaultEntries.categoryId, createdAt: vaultEntries.createdAt, updatedAt: vaultEntries.updatedAt,
+      }).from(vaultEntries).where(eq(vaultEntries.userId, ctx.user.id)).orderBy(desc(vaultEntries.createdAt));
+    }),
+    getSecret: protectedProcedure.input(z.object({ id: z.number().int().positive() })).query(({ ctx, input }) =>
+      ownedRow(vaultEntries, ctx.user.id, input.id),
+    ),
+    create: protectedProcedure.input(z.object({
+      title: z.string().trim().min(1).max(180), kind: z.enum(["password", "bank_card", "secure_note", "recovery_code", "identity"]).default("secure_note"),
+      maskedValue: z.string().trim().min(1).max(120), notes: z.string().trim().max(5000).nullable().optional(),
+      categoryId: z.number().int().positive().nullable().optional(), secret: securePayload,
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(vaultEntries).values({
+        userId: ctx.user.id, title: input.title, kind: input.kind, maskedValue: input.maskedValue, notes: input.notes ?? null,
+        categoryId: categoryIdField(input.categoryId), encryptedValue: input.secret.encryptedValue, cryptoIv: input.secret.cryptoIv, cryptoSalt: input.secret.cryptoSalt,
+      });
+      return { success: true };
+    }),
+    update: protectedProcedure.input(z.object({
+      id: z.number().int().positive(), title: z.string().trim().min(1).max(180), kind: z.enum(["password", "bank_card", "secure_note", "recovery_code", "identity"]),
+      maskedValue: z.string().trim().min(1).max(120), notes: z.string().trim().max(5000).nullable().optional(), categoryId: z.number().int().positive().nullable().optional(), secret: securePayload.optional(),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await ownedRow(vaultEntries, ctx.user.id, input.id);
+      const basic = { title: input.title, kind: input.kind, maskedValue: input.maskedValue, notes: input.notes ?? null, categoryId: categoryIdField(input.categoryId) };
+      if (input.secret) {
+        await db.update(vaultEntries).set({ ...basic, encryptedValue: input.secret.encryptedValue, cryptoIv: input.secret.cryptoIv, cryptoSalt: input.secret.cryptoSalt }).where(and(eq(vaultEntries.id, input.id), eq(vaultEntries.userId, ctx.user.id)));
+      } else {
+        await db.update(vaultEntries).set(basic).where(and(eq(vaultEntries.id, input.id), eq(vaultEntries.userId, ctx.user.id)));
+      }
+      return { success: true };
+    }),
+    delete: protectedProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.delete(vaultEntries).where(and(eq(vaultEntries.id, input.id), eq(vaultEntries.userId, ctx.user.id)));
+      return { success: true };
+    }),
+  }),
+
+  preferences: router({
+    get: protectedProcedure.query(({ ctx }) => getPreferences(ctx.user.id)),
+    save: protectedProcedure.input(z.object({
+      appName: z.string().trim().min(1).max(120), defaultView: z.enum(["list", "kanban"]), autoLockMinutes: z.number().int().min(1).max(120),
+    })).mutation(async ({ ctx, input }) => {
+      const db = await requireDb();
+      await db.insert(userPreferences).values({ userId: ctx.user.id, ...input }).onDuplicateKeyUpdate({ set: { ...input } });
+      return { success: true };
+    }),
+  }),
+
+  dashboard: router({
+    overview: protectedProcedure.query(async ({ ctx }) => {
+      const db = await requireDb();
+      const [emailRows, linkRows, fileRows, taskRows, tripRows, vaultRows] = await Promise.all([
+        db.select().from(emailAccounts).where(eq(emailAccounts.userId, ctx.user.id)),
+        db.select().from(bookmarks).where(eq(bookmarks.userId, ctx.user.id)),
+        db.select().from(storedFiles).where(eq(storedFiles.userId, ctx.user.id)),
+        db.select().from(tasks).where(eq(tasks.userId, ctx.user.id)),
+        db.select().from(trips).where(eq(trips.userId, ctx.user.id)),
+        db.select().from(vaultEntries).where(eq(vaultEntries.userId, ctx.user.id)),
+      ]);
+      const activeTasks = taskRows.filter(task => task.status !== "completed");
+      return {
+        counts: { emails: emailRows.length, bookmarks: linkRows.length, files: fileRows.length, tasks: taskRows.length, trips: tripRows.length, vault: vaultRows.length },
+        activeTasks: activeTasks.slice(0, 5),
+        storageBytes: fileRows.reduce((total, file) => total + file.sizeBytes, 0),
+        recentVault: vaultRows.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, 3).map(item => ({ id: item.id, title: item.title, kind: item.kind, updatedAt: item.updatedAt })),
+      };
+    }),
+    search: protectedProcedure.input(z.object({ term: z.string().trim().max(120).default("") })).query(async ({ ctx, input }) => {
+      const needle = input.term.toLocaleLowerCase("ar");
+      if (!needle) return [];
+      const db = await requireDb();
+      const [emailRows, linkRows, fileRows, taskRows, tripRows, vaultRows] = await Promise.all([
+        db.select().from(emailAccounts).where(eq(emailAccounts.userId, ctx.user.id)), db.select().from(bookmarks).where(eq(bookmarks.userId, ctx.user.id)),
+        db.select().from(storedFiles).where(eq(storedFiles.userId, ctx.user.id)), db.select().from(tasks).where(eq(tasks.userId, ctx.user.id)),
+        db.select().from(trips).where(eq(trips.userId, ctx.user.id)), db.select().from(vaultEntries).where(eq(vaultEntries.userId, ctx.user.id)),
+      ]);
+      const contains = (...values: Array<string | null | undefined>) => values.some(value => value?.toLocaleLowerCase("ar").includes(needle));
+      return [
+        ...emailRows.filter(item => contains(item.address, item.loginName, item.notes)).map(item => ({ id: item.id, type: "emails", title: item.address, subtitle: item.loginName ?? "حساب بريد", categoryId: item.categoryId })),
+        ...linkRows.filter(item => contains(item.title, item.url, item.description)).map(item => ({ id: item.id, type: "bookmarks", title: item.title, subtitle: item.url, categoryId: item.categoryId })),
+        ...fileRows.filter(item => contains(item.name, item.folder)).map(item => ({ id: item.id, type: "files", title: item.name, subtitle: item.folder, categoryId: item.categoryId })),
+        ...taskRows.filter(item => contains(item.title, item.details)).map(item => ({ id: item.id, type: "tasks", title: item.title, subtitle: "مهمة", categoryId: item.categoryId })),
+        ...tripRows.filter(item => contains(item.title, item.destination, item.notes)).map(item => ({ id: item.id, type: "trips", title: item.title, subtitle: item.destination, categoryId: item.categoryId })),
+        ...vaultRows.filter(item => contains(item.title, item.notes, item.kind)).map(item => ({ id: item.id, type: "vault", title: item.title, subtitle: "معلومة محمية", categoryId: item.categoryId })),
+      ].slice(0, 20);
+    }),
+  }),
 });
 
 export type AppRouter = typeof appRouter;
