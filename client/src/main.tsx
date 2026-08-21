@@ -8,15 +8,6 @@ import App from "./App";
 import { startLogin } from "./const";
 import "./index.css";
 
-// بعض المتصفحات تبعث خطأ ResizeObserver أثناء تبديل لوحات Radix أو فتح لوحة المفاتيح.
-// لا يؤثر الخطأ في البيانات أو التخطيط، لكن عرضه للمستخدم يقطع التجربة على الهاتف.
-window.addEventListener("error", event => {
-  if (typeof event.message === "string" && event.message.includes("ResizeObserver loop completed")) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }
-});
-
 const queryClient = new QueryClient();
 
 const redirectToLoginIfUnauthorized = (error: unknown) => {

@@ -115,7 +115,7 @@ export const memories = mysqlTable("memories", {
   memoryDate: varchar("memoryDate", { length: 10 }).notNull(),
   mediaJson: text("mediaJson"),
   folder: varchar("folder", { length: 180 }).notNull().default("ذكريات عامة"),
-  mood: mysqlEnum("mood", ["joy", "calm", "love", "achievement", "reflection"]).notNull().default("joy"),
+  mood: varchar("mood", { length: 80 }).notNull().default("joy"),
   placeId: int("placeId"),
   categoryId: int("categoryId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),

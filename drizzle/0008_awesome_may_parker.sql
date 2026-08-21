@@ -1,0 +1,1 @@
+ALTER TABLE `memories` MODIFY COLUMN `mood` varchar(80) NOT NULL DEFAULT 'joy';
