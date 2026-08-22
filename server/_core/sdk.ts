@@ -260,9 +260,17 @@ class SDKServer {
     const cookies = this.parseCookies(req.headers.cookie);
     let sessionToken = cookies.get(COOKIE_NAME);
 
-    // 2. Fallback to the Authorization header (Preview auto-login via
-    //    sessionStorage), used when the browser blocks iframe cookies such as
-    //    Safari ITP, private browsing, or iOS/Android WebView.
+    // 2. Fallback to the dedicated upload-session header. Mobile gateways can
+    //    reject repeated binary requests carrying an Authorization header.
+    //    The value is still verified using the same signed session routine.
+    if (!sessionToken) {
+      const uploadSession = req.headers["x-vault-session"];
+      if (typeof uploadSession === "string" && uploadSession.length > 0) {
+        sessionToken = uploadSession;
+      }
+    }
+
+    // 3. Preserve the standard Bearer fallback for regular preview requests.
     if (!sessionToken) {
       const authHeader = req.headers.authorization;
       if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {

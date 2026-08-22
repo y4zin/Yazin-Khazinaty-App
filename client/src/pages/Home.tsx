@@ -14,8 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTheme } from "@/contexts/ThemeContext";
 import { trpc } from "@/lib/trpc";
-import { COOKIE_NAME } from "@shared/const";
 import { createVaultRecoveryBundle, decryptVaultValue, encryptVaultValue, maskSensitiveValue, recoverVaultPassphrase } from "@/lib/vaultCrypto";
+import { uploadBinaryFile } from "@/lib/binaryUpload";
 import {
   AlertTriangle, Archive, ArrowLeft, Bookmark, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronLeft, Circle, Clock3, Copy, CreditCard, Download,
   Ellipsis, Eye, EyeOff, File, FileArchive, FileImage, FileText, FileVideo, FolderOpen, Globe2, Inbox,
@@ -28,17 +28,6 @@ import { useLocation } from "wouter";
 
 type Section = "overview" | "calendar" | "places" | "memories" | "emails" | "bookmarks" | "files" | "media" | "tasks" | "trips" | "vault" | "categories" | "settings";
 const FormBusyContext = createContext(false);
-
-function binaryUploadHeaders(file: File, folder: string, categoryId?: number | null) {
-  const headers: Record<string, string> = { "content-type": "application/octet-stream", "x-vault-file-name": encodeURIComponent(file.name), "x-vault-mime-type": encodeURIComponent(file.type || "application/octet-stream"), "x-vault-folder": encodeURIComponent(folder), "x-vault-category-id": categoryId ? String(categoryId) : "" };
-  try {
-    const raw = sessionStorage.getItem("manus-cookie");
-    const prefix = `${COOKIE_NAME}=`;
-    const token = raw?.split(";").find(part => part.trim().startsWith(prefix))?.trim().slice(prefix.length);
-    if (token) headers.Authorization = `Bearer ${token}`;
-  } catch { /* Session storage may be unavailable in a private webview. */ }
-  return headers;
-}
 
 const pages: Record<string, { key: Section; titleKey: string; subtitleKey: string; addLabelKey?: string }> = {
   "/": { key: "overview", titleKey: "homeTitle", subtitleKey: "homeSubtitle" },
@@ -385,11 +374,11 @@ export default function Home() {
         if (!file) continue;
         setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "uploading" } : entry));
         try {
-          const response = await fetch("/api/uploads/binary", { method: "POST", credentials: "include", headers: binaryUploadHeaders(file, values.folder, values.categoryId), body: file });
-          const raw = await response.text();
-          let payload: { error?: string } = {};
-          try { payload = raw ? JSON.parse(raw) : {}; } catch { throw new Error("الخادم أعاد استجابة غير صالحة."); }
-          if (!response.ok) throw new Error(payload.error || "تعذر رفع الملف.");
+          await uploadBinaryFile(file, {
+            folder: values.folder,
+            categoryId: values.categoryId,
+            onRetry: (attempt, total) => setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "uploading", message: `إعادة المحاولة ${attempt} من ${total}…` } : entry)),
+          });
           setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "success", message: "تم الرفع" } : entry));
         } catch (error) {
           const message = error instanceof Error ? error.message : "تعذر رفع الملف.";
@@ -623,15 +612,19 @@ function MediaAttachmentPicker({ folder = "عام", onUploaded }: { folder?: str
     if (!selected.length) return;
     setUploading(true);
     const assets: Array<{ name: string; url: string; mimeType: string }> = [];
+    const failures: Array<{ name: string; message: string }> = [];
     try {
       for (const file of selected) {
-        const response = await fetch("/api/uploads/binary", { method: "POST", credentials: "include", headers: binaryUploadHeaders(file, folder), body: file });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || !payload.url) throw new Error(payload.error || `تعذر رفع ${file.name}.`);
-        assets.push({ name: payload.name || file.name, url: payload.url, mimeType: file.type || "application/octet-stream" });
+        try {
+          const payload = await uploadBinaryFile(file, { folder });
+          assets.push({ name: payload.name || file.name, url: payload.url, mimeType: file.type || "application/octet-stream" });
+        } catch (error) {
+          failures.push({ name: file.name, message: error instanceof Error ? error.message : "تعذر الرفع." });
+        }
       }
-      onUploaded(assets);
-      toast.success(`تم إرفاق ${assets.length} ملف من الهاتف.`);
+      if (assets.length) onUploaded(assets);
+      if (failures.length) toast.error(`تعذر إرفاق: ${failures.map(item => `${item.name} (${item.message})`).join("، ")}`);
+      if (assets.length) toast.success(`تم إرفاق ${assets.length} ملف من الهاتف.`);
     } catch (error) { toast.error(error instanceof Error ? error.message : "تعذر إرفاق الوسيط."); }
     finally { setUploading(false); }
   };
