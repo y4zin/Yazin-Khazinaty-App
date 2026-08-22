@@ -191,7 +191,7 @@ function VaultRecoveryPanel({ preference, onSaveRecovery, saving }: any) {
     try {
       const codes = recoveryCodes.split(/\n|,/).map(code => code.trim()).filter(Boolean);
       const { serializedBundle, codeCount } = await createVaultRecoveryBundle(masterPassword, codes);
-      await onSaveRecovery({ appName: preference?.appName || "خزينتي", autoLockMinutes: preference?.autoLockMinutes || 15, defaultView: preference?.defaultView || "list", language: preference?.language || "ar", guideDismissed: preference?.guideDismissed, locationEnabled: preference?.locationEnabled, vaultRecoveryJson: serializedBundle });
+      await onSaveRecovery({ appName: preference?.appName || "خزينتي", autoLockMinutes: preference?.autoLockMinutes || 15, defaultView: preference?.defaultView || "list", language: preference?.language === "en" ? "en" : "ar", guideDismissed: preference?.guideDismissed, locationEnabled: preference?.locationEnabled, vaultRecoveryJson: serializedBundle });
       setMasterPassword("");
       setRecoveryCodes("");
       toast.success(`تم حفظ ${codeCount} رمز وصول للخزنة. يمكنك استخدامها لفتح أي قيمة مشفّرة بهذا الرمز.`);
