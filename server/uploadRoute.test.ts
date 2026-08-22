@@ -63,4 +63,25 @@ describe("مسار الرفع الثنائي", () => {
     expect(mocks.storagePut).toHaveBeenCalledOnce();
     expect(mocks.insertValues).toHaveBeenCalledOnce();
   });
+
+  it("يقبل دفعة multipart فيها صورة وفيديو ويعيد نتيجة منظمة لكل ملف", async () => {
+    mocks.authenticateRequest.mockResolvedValue({ id: 1 });
+    const app = express();
+    registerBinaryUploadRoute(app);
+    await new Promise<void>(resolve => { server = app.listen(0, "127.0.0.1", resolve); });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("لم يبدأ خادم الاختبار.");
+    const body = new FormData();
+    body.set("folder", "ذكريات");
+    body.append("files", new Blob(["image-bytes"], { type: "image/jpeg" }), "photo.jpg");
+    body.append("files", new Blob(["video-bytes"], { type: "video/mp4" }), "clip.mp4");
+
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/uploads`, { method: "POST", body });
+    expect(response.status).toBe(201);
+    await expect(response.json()).resolves.toMatchObject({ results: [
+      { index: 0, name: "photo.jpg", status: "success" },
+      { index: 1, name: "clip.mp4", status: "success" },
+    ] });
+    expect(mocks.storagePut).toHaveBeenCalledTimes(2);
+  });
 });

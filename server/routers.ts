@@ -42,9 +42,15 @@ const placeInput = z.object({
   kind: z.enum(["home", "work", "favorite", "restaurant", "travel", "custom"]).default("custom"), notes: z.string().trim().max(5000).nullable().optional(), tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]), categoryId: z.number().int().positive().nullable().optional(),
 });
 
+export function isAcceptedMediaUrl(value: string) {
+  return value.startsWith("/manus-storage/") || /^https?:\/\//i.test(value);
+}
+
+const storedMediaUrl = z.string().max(5000).refine(isAcceptedMediaUrl, "رابط الوسيط غير صالح.");
+
 const memoryInput = z.object({
   title: z.string().trim().min(1).max(220), body: z.string().trim().max(5000).nullable().optional(), memoryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  media: z.array(z.object({ name: z.string().trim().min(1).max(255), url: z.string().url().max(5000), mimeType: z.string().max(160) })).max(30).default([]), folder: z.string().trim().min(1).max(180).default("ذكريات عامة"), mood: z.string().trim().min(1).max(80).default("joy"), placeId: z.number().int().positive().nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
+  media: z.array(z.object({ name: z.string().trim().min(1).max(255), url: storedMediaUrl, mimeType: z.string().max(160) })).max(50).default([]), folder: z.string().trim().min(1).max(180).default("ذكريات عامة"), mood: z.string().trim().min(1).max(80).default("joy"), placeId: z.number().int().positive().nullable().optional(), categoryId: z.number().int().positive().nullable().optional(),
 });
 
 function toOptionalDate(value?: string | null) {

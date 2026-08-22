@@ -15,7 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTheme } from "@/contexts/ThemeContext";
 import { trpc } from "@/lib/trpc";
 import { createVaultRecoveryBundle, decryptVaultValue, encryptVaultValue, maskSensitiveValue, recoverVaultPassphrase } from "@/lib/vaultCrypto";
-import { uploadBinaryFile } from "@/lib/binaryUpload";
+import { uploadMediaBatch } from "@/lib/mediaUpload";
 import {
   AlertTriangle, Archive, ArrowLeft, Bookmark, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronLeft, Circle, Clock3, Copy, CreditCard, Download,
   Ellipsis, Eye, EyeOff, File, FileArchive, FileImage, FileText, FileVideo, FolderOpen, Globe2, Inbox,
@@ -369,21 +369,15 @@ export default function Home() {
     setUploadingFiles(true);
     const failed: Array<{ name: string; message: string }> = [];
     try {
-      for (const item of queue) {
-        const file = values.files.find((candidate, index) => `${candidate.name}-${index}` === item.id);
-        if (!file) continue;
-        setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "uploading" } : entry));
-        try {
-          await uploadBinaryFile(file, {
-            folder: values.folder,
-            categoryId: values.categoryId,
-            onRetry: (attempt, total) => setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "uploading", message: `إعادة المحاولة ${attempt} من ${total}…` } : entry)),
-          });
-          setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "success", message: "تم الرفع" } : entry));
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "تعذر رفع الملف.";
-          failed.push({ name: file.name, message });
-          setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "failed", message } : entry));
+      setUploadItems(current => current.map(entry => ({ ...entry, status: "uploading", message: "جارٍ رفع الدفعة…" })));
+      const results = await uploadMediaBatch(values.files, { folder: values.folder, categoryId: values.categoryId });
+      for (const result of results) {
+        const target = queue[result.index];
+        if (!target) continue;
+        if (result.status === "success") setUploadItems(current => current.map(entry => entry.id === target.id ? { ...entry, status: "success", message: "تم الرفع" } : entry));
+        else {
+          failed.push({ name: target.name, message: result.error });
+          setUploadItems(current => current.map(entry => entry.id === target.id ? { ...entry, status: "failed", message: result.error } : entry));
         }
       }
       await invalidate("files", "dashboard");
@@ -614,13 +608,10 @@ function MediaAttachmentPicker({ folder = "عام", onUploaded }: { folder?: str
     const assets: Array<{ name: string; url: string; mimeType: string }> = [];
     const failures: Array<{ name: string; message: string }> = [];
     try {
-      for (const file of selected) {
-        try {
-          const payload = await uploadBinaryFile(file, { folder });
-          assets.push({ name: payload.name || file.name, url: payload.url, mimeType: file.type || "application/octet-stream" });
-        } catch (error) {
-          failures.push({ name: file.name, message: error instanceof Error ? error.message : "تعذر الرفع." });
-        }
+      const results = await uploadMediaBatch(selected, { folder });
+      for (const result of results) {
+        if (result.status === "success") assets.push({ name: result.file.name, url: result.file.url, mimeType: result.file.mimeType });
+        else failures.push({ name: result.name, message: result.error });
       }
       if (assets.length) onUploaded(assets);
       if (failures.length) toast.error(`تعذر إرفاق: ${failures.map(item => `${item.name} (${item.message})`).join("، ")}`);
