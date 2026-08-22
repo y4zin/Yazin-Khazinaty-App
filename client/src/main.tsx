@@ -17,8 +17,9 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   const isUnauthorized = error.message === UNAUTHED_ERR_MSG;
 
   if (!isUnauthorized) return;
-
-  startLogin();
+  // Never force a browser redirect from a background request. The landing screen
+  // presents the sign-in choice explicitly and remembers the user's decision.
+  if (localStorage.getItem("vault-auth-choice") === "account") startLogin();
 };
 
 queryClient.getQueryCache().subscribe(event => {

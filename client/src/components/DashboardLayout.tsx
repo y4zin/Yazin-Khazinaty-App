@@ -59,8 +59,16 @@ function isActive(pathname: string, path: string) {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const { t, meta } = useLanguage();
+  const [authChoice, setAuthChoice] = useState<"account" | "local" | null>(() => {
+    try { const saved = localStorage.getItem("vault-auth-choice"); return saved === "account" || saved === "local" ? saved : null; } catch { return null; }
+  });
+  const chooseAuth = (choice: "account" | "local") => {
+    try { localStorage.setItem("vault-auth-choice", choice); } catch { /* Private webviews can block local storage. */ }
+    setAuthChoice(choice);
+    if (choice === "account") startLogin();
+  };
   if (!user) {
-    return <div dir={meta.dir} className="grid min-h-screen place-items-center bg-[#f5f4fb] px-5 dark:bg-[#10111a]"><section className="w-full max-w-md rounded-[1.75rem] border border-white/70 bg-white p-7 text-center shadow-[0_30px_80px_-45px_rgba(37,31,75,.55)] dark:border-white/10 dark:bg-[#1b1d29]"><div className="mx-auto mb-5 grid h-15 w-15 place-items-center rounded-2xl bg-[#27243d] text-white shadow-xl shadow-violet-950/20"><ShieldCheck className="h-7 w-7" /></div><p className="text-xs font-bold tracking-[.15em] text-[#7265ce]">{t("app")}</p><h1 className="mt-2 text-2xl font-bold">{t("space")}</h1><p className="mt-3 text-sm leading-6 text-muted-foreground">{t("learn")}</p><Button onClick={() => startLogin()} className="mt-7 h-12 w-full rounded-2xl bg-[#27243d] hover:bg-[#3a3558]">{t("signIn")}</Button></section></div>;
+    return <div dir={meta.dir} className="grid min-h-screen place-items-center bg-[#f5f4fb] px-5 dark:bg-[#10111a]"><section className="w-full max-w-md rounded-[1.75rem] border border-white/70 bg-white p-7 text-center shadow-[0_30px_80px_-45px_rgba(37,31,75,.55)] dark:border-white/10 dark:bg-[#1b1d29]"><div className="mx-auto mb-5 grid h-15 w-15 place-items-center rounded-2xl bg-[#27243d] text-white shadow-xl shadow-violet-950/20"><ShieldCheck className="h-7 w-7" /></div><p className="text-xs font-bold tracking-[.15em] text-[#7265ce]">{t("app")}</p><h1 className="mt-2 text-2xl font-bold">اختر طريقة البدء</h1><p className="mt-3 text-sm leading-6 text-muted-foreground">سجّل الدخول لحفظ معلوماتك ومزامنتها بين أجهزتك، أو اختر المتابعة محلياً الآن. يُحفظ اختيارك ولا يظهر طلب الدخول تلقائياً مرة أخرى.</p><div className="mt-7 grid gap-3"><Button onClick={() => chooseAuth("account")} className="h-12 w-full rounded-2xl bg-[#27243d] hover:bg-[#3a3558]">تسجيل الدخول أو إنشاء حساب</Button><Button variant="outline" onClick={() => chooseAuth("local")} className="h-12 w-full rounded-2xl">{authChoice === "local" ? "تم اختيار الاستخدام المحلي" : "المتابعة محلياً على هذا الجهاز"}</Button></div><p className="mt-4 text-xs leading-5 text-muted-foreground">يمكنك تغيير الخيار وربط حسابك لاحقاً من الإعدادات عند تسجيل الدخول.</p></section></div>;
   }
   return <VaultShell>{children}</VaultShell>;
 }

@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTheme } from "@/contexts/ThemeContext";
 import { trpc } from "@/lib/trpc";
+import { COOKIE_NAME } from "@shared/const";
 import { createVaultRecoveryBundle, decryptVaultValue, encryptVaultValue, maskSensitiveValue, recoverVaultPassphrase } from "@/lib/vaultCrypto";
 import {
   AlertTriangle, Archive, ArrowLeft, Bookmark, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronLeft, Circle, Clock3, Copy, CreditCard, Download,
@@ -27,6 +28,17 @@ import { useLocation } from "wouter";
 
 type Section = "overview" | "calendar" | "places" | "memories" | "emails" | "bookmarks" | "files" | "media" | "tasks" | "trips" | "vault" | "categories" | "settings";
 const FormBusyContext = createContext(false);
+
+function binaryUploadHeaders(file: File, folder: string, categoryId?: number | null) {
+  const headers: Record<string, string> = { "content-type": "application/octet-stream", "x-vault-file-name": encodeURIComponent(file.name), "x-vault-mime-type": encodeURIComponent(file.type || "application/octet-stream"), "x-vault-folder": encodeURIComponent(folder), "x-vault-category-id": categoryId ? String(categoryId) : "" };
+  try {
+    const raw = sessionStorage.getItem("manus-cookie");
+    const prefix = `${COOKIE_NAME}=`;
+    const token = raw?.split(";").find(part => part.trim().startsWith(prefix))?.trim().slice(prefix.length);
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch { /* Session storage may be unavailable in a private webview. */ }
+  return headers;
+}
 
 const pages: Record<string, { key: Section; titleKey: string; subtitleKey: string; addLabelKey?: string }> = {
   "/": { key: "overview", titleKey: "homeTitle", subtitleKey: "homeSubtitle" },
@@ -288,7 +300,11 @@ export default function Home() {
       return map[key];
     }));
   };
-  const notifyError = (error: unknown) => toast.error(error instanceof Error ? error.message : "تعذر إتمام العملية. حاول مجدداً.");
+  const notifyError = (error: unknown) => {
+    const raw = error instanceof Error ? error.message : "";
+    const readable = raw.includes("language") || raw.includes("invalid value") || raw.includes("Invalid option") ? "تعذر حفظ اللغة الحالية. اختر العربية أو الإنجليزية ثم أعد الحفظ." : raw.includes("UNAUTHORIZED") || raw.includes("تسجيل الدخول") ? "يلزم تسجيل الدخول لحفظ هذه البيانات في حسابك." : raw && !raw.includes("{") ? raw : "تعذر إتمام العملية. تحقق من الحقول ثم حاول مجدداً.";
+    toast.error(readable);
+  };
 
   const createCategory = trpc.categories.create.useMutation({ onSuccess: async () => { await invalidate("categories"); toast.success("تم إنشاء التصنيف."); setAddOpen(false); }, onError: notifyError });
   const updateCategory = trpc.categories.update.useMutation({ onSuccess: () => { invalidate("categories"); toast.success("تم تعديل التصنيف."); }, onError: notifyError });
@@ -369,7 +385,7 @@ export default function Home() {
         if (!file) continue;
         setUploadItems(current => current.map(entry => entry.id === item.id ? { ...entry, status: "uploading" } : entry));
         try {
-          const response = await fetch("/api/uploads/binary", { method: "POST", headers: { "content-type": "application/octet-stream", "x-vault-file-name": encodeURIComponent(file.name), "x-vault-mime-type": encodeURIComponent(file.type || "application/octet-stream"), "x-vault-folder": encodeURIComponent(values.folder), "x-vault-category-id": values.categoryId ? String(values.categoryId) : "" }, body: file });
+          const response = await fetch("/api/uploads/binary", { method: "POST", credentials: "include", headers: binaryUploadHeaders(file, values.folder, values.categoryId), body: file });
           const raw = await response.text();
           let payload: { error?: string } = {};
           try { payload = raw ? JSON.parse(raw) : {}; } catch { throw new Error("الخادم أعاد استجابة غير صالحة."); }
@@ -609,7 +625,7 @@ function MediaAttachmentPicker({ folder = "عام", onUploaded }: { folder?: str
     const assets: Array<{ name: string; url: string; mimeType: string }> = [];
     try {
       for (const file of selected) {
-        const response = await fetch("/api/uploads/binary", { method: "POST", headers: { "content-type": "application/octet-stream", "x-vault-file-name": encodeURIComponent(file.name), "x-vault-mime-type": encodeURIComponent(file.type || "application/octet-stream"), "x-vault-folder": encodeURIComponent(folder) }, body: file });
+        const response = await fetch("/api/uploads/binary", { method: "POST", credentials: "include", headers: binaryUploadHeaders(file, folder), body: file });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok || !payload.url) throw new Error(payload.error || `تعذر رفع ${file.name}.`);
         assets.push({ name: payload.name || file.name, url: payload.url, mimeType: file.type || "application/octet-stream" });
