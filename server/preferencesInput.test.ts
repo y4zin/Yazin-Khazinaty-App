@@ -12,4 +12,10 @@ describe("preferencesSaveInput", () => {
   it("rejects invalid location preference values", () => {
     expect(() => preferencesSaveInput.parse({ ...base, locationEnabled: 2 })).toThrow();
   });
+
+  it("accepts Arabic and English only as interface languages", () => {
+    expect(preferencesSaveInput.parse({ ...base, language: "ar" }).language).toBe("ar");
+    expect(preferencesSaveInput.parse({ ...base, language: "en" }).language).toBe("en");
+    expect(() => preferencesSaveInput.parse({ ...base, language: "de" })).toThrow();
+  });
 });

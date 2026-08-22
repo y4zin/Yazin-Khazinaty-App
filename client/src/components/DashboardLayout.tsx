@@ -3,6 +3,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { startLogin } from "@/const";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { trpc } from "@/lib/trpc";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Archive,
@@ -67,9 +68,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 function VaultShell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const { t, meta } = useLanguage();
+  const preferencesQuery = trpc.preferences.get.useQuery(undefined, { enabled: Boolean(user) });
   const [location, setLocation] = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const initials = (user?.name || user?.email || "خ").slice(0, 1).toUpperCase();
+  const appName = preferencesQuery.data?.appName?.trim() || t("app");
   const activeItem = useMemo(() => [...coreItems, ...libraryItems, { icon: Settings, label: "settings", path: "/settings" }].find(item => isActive(location, item.path)) ?? coreItems[0], [location]);
   const navigate = (path: string) => { setMoreOpen(false); setLocation(path); };
 
@@ -77,12 +80,12 @@ function VaultShell({ children }: { children: React.ReactNode }) {
   const mainClass = meta.dir === "rtl" ? "lg:pr-[272px]" : "lg:pl-[272px]";
   return <div dir={meta.dir} className="min-h-screen bg-[#f6f5fa] text-foreground dark:bg-[#11121a]">
     <aside className={`fixed inset-y-0 ${sideClass} z-40 hidden w-[272px] flex-col border-[#e9e6f1] bg-white/85 px-4 py-5 backdrop-blur-xl dark:border-white/10 dark:bg-[#191a25]/90 lg:flex`}>
-      <button onClick={() => navigate("/")} className="flex items-center gap-3 rounded-2xl px-2 py-2 text-start"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-[#27243d] text-white shadow-lg shadow-violet-950/20"><ShieldCheck className="h-5 w-5" /></span><span><strong className="block text-base">{t("app")}</strong><small className="mt-0.5 block text-[11px] text-muted-foreground">{t("space")}</small></span></button>
+      <button onClick={() => navigate("/")} className="flex items-center gap-3 rounded-2xl px-2 py-2 text-start"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-[#27243d] text-white shadow-lg shadow-violet-950/20"><ShieldCheck className="h-5 w-5" /></span><span><strong className="block max-w-44 truncate text-base">{appName}</strong><small className="mt-0.5 block text-[11px] text-muted-foreground">{t("space")}</small></span></button>
       <nav className="mt-7 space-y-1"><p className="px-3 pb-2 text-[10px] font-bold tracking-[.15em] text-muted-foreground">{t("organize")}</p>{coreItems.map(item => <NavButton item={item} active={isActive(location, item.path)} onClick={() => navigate(item.path)} key={item.path} />)}<p className="px-3 pb-2 pt-6 text-[10px] font-bold tracking-[.15em] text-muted-foreground">{t("library")}</p>{libraryItems.map(item => <NavButton item={item} active={isActive(location, item.path)} onClick={() => navigate(item.path)} key={item.path} />)}</nav>
       <div className="mt-auto border-t border-[#ece9f2] pt-4 dark:border-white/10"><NavButton item={{ icon: Settings, label: "settings", path: "/settings" }} active={isActive(location, "/settings")} onClick={() => navigate("/settings")} /><LanguagePicker /><div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#f5f3fa] p-2.5 dark:bg-white/5"><Avatar className="h-9 w-9"><AvatarFallback className="bg-[#ded7ff] text-sm font-bold text-[#5145b2]">{initials}</AvatarFallback></Avatar><span className="min-w-0 flex-1"><strong className="block truncate text-sm">{user?.name || t("account")}</strong><small className="block truncate text-[11px] text-muted-foreground">{user?.email}</small></span><button onClick={logout} aria-label={t("signOut")} className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground hover:bg-white hover:text-rose-600 dark:hover:bg-white/10"><LogOut className="h-4 w-4" /></button></div></div>
     </aside>
 
-    <header className="sticky top-0 z-30 flex h-15 items-center justify-between border-b border-[#e9e6f1] bg-[#fdfcff]/92 px-4 backdrop-blur-xl dark:border-white/10 dark:bg-[#151621]/92 lg:hidden"><button onClick={() => setMoreOpen(true)} className="grid h-10 w-10 place-items-center rounded-xl bg-white text-[#3a3558] shadow-sm dark:bg-white/8 dark:text-white"><Menu className="h-5 w-5" /></button><div className="text-center"><p className="text-[10px] font-bold tracking-[.15em] text-[#7265ce]">{t("app")}</p><p className="mt-0.5 text-sm font-bold">{t(activeItem.label)}</p></div><button onClick={() => navigate("/settings")} className="grid h-10 w-10 place-items-center rounded-xl bg-[#27243d] text-white shadow-lg shadow-violet-950/15"><ShieldCheck className="h-4 w-4" /></button></header>
+    <header className="sticky top-0 z-30 flex h-15 items-center justify-between border-b border-[#e9e6f1] bg-[#fdfcff]/92 px-4 backdrop-blur-xl dark:border-white/10 dark:bg-[#151621]/92 lg:hidden"><button onClick={() => setMoreOpen(true)} className="grid h-10 w-10 place-items-center rounded-xl bg-white text-[#3a3558] shadow-sm dark:bg-white/8 dark:text-white"><Menu className="h-5 w-5" /></button><div className="min-w-0 text-center"><p className="truncate text-[10px] font-bold tracking-[.12em] text-[#7265ce]">{appName}</p><p className="mt-0.5 text-sm font-bold">{t(activeItem.label)}</p></div><button onClick={() => navigate("/settings")} className="grid h-10 w-10 place-items-center rounded-xl bg-[#27243d] text-white shadow-lg shadow-violet-950/15"><ShieldCheck className="h-4 w-4" /></button></header>
 
     <main className={`min-h-screen pb-24 lg:pb-0 ${mainClass}`}>{children}</main>
 
@@ -103,5 +106,5 @@ function MobileNavButton({ item, active, onClick }: { item: NavItem; active: boo
 
 function LanguagePicker() {
   const { language, setLanguage, languages, t } = useLanguage();
-  return <div className="mt-3 flex items-center gap-2 rounded-xl bg-muted/65 p-2"><Languages className="h-4 w-4 text-[#6256c4]" /><Select value={language} onValueChange={value => setLanguage(value as keyof typeof languages)}><SelectTrigger className="h-8 flex-1 border-0 bg-transparent text-xs shadow-none"><SelectValue placeholder={t("language")} /></SelectTrigger><SelectContent className="z-[90] rounded-xl"><SelectItem value="ar">العربية</SelectItem><SelectItem value="en">English</SelectItem><SelectItem value="de">Deutsch</SelectItem><SelectItem value="fa">فارسی</SelectItem><SelectItem value="zh">中文</SelectItem></SelectContent></Select></div>;
+  return <div className="mt-3 flex items-center gap-2 rounded-xl bg-muted/65 p-2"><Languages className="h-4 w-4 text-[#6256c4]" /><Select value={language} onValueChange={value => setLanguage(value as keyof typeof languages)}><SelectTrigger className="h-8 flex-1 border-0 bg-transparent text-xs shadow-none"><SelectValue placeholder={t("language")} /></SelectTrigger><SelectContent className="z-[90] rounded-xl"><SelectItem value="ar">العربية</SelectItem><SelectItem value="en">English</SelectItem></SelectContent></Select></div>;
 }
