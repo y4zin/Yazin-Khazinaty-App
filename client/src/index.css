@@ -116,6 +116,33 @@
   .metric-value { font-family: "Manrope", "IBM Plex Sans Arabic", sans-serif; }
 }
 
+/* Unified feedback system: save, copy, success and error notices share one vault surface. */
+[data-sonner-toaster] [data-sonner-toast].vault-toast {
+  border: 1px solid color-mix(in oklab, var(--ring) 42%, var(--border));
+  border-radius: 1.15rem;
+  box-shadow: 0 18px 42px color-mix(in oklab, var(--ring) 20%, transparent), 0 3px 10px rgb(20 18 45 / 12%);
+  padding: 0.9rem 1rem;
+  background: color-mix(in oklab, var(--card) 94%, #ebe6ff);
+  color: var(--card-foreground);
+  backdrop-filter: blur(16px);
+}
+
+.dark [data-sonner-toaster] [data-sonner-toast].vault-toast {
+  background: color-mix(in oklab, var(--card) 92%, #31285a);
+}
+
+[data-sonner-toaster] .vault-toast-title { font-weight: 800; letter-spacing: -0.01em; }
+[data-sonner-toaster] .vault-toast-description { color: var(--muted-foreground); }
+[data-sonner-toaster] .vault-toast-action, [data-sonner-toaster] .vault-toast-cancel { border-radius: 0.7rem; }
+
+.neon-ethics-notice {
+  border: 1px solid rgb(198 255 70 / 55%);
+  background: linear-gradient(110deg, rgb(20 31 18 / 96%), rgb(38 55 25 / 93%));
+  color: #f5ffd8;
+  box-shadow: 0 0 0 1px rgb(168 255 33 / 15%), 0 0 22px rgb(176 255 35 / 28%), inset 0 1px 0 rgb(255 255 255 / 12%);
+}
+.neon-ethics-icon { background: rgb(193 255 66 / 18%); color: #caff3d; box-shadow: 0 0 14px rgb(188 255 34 / 38%); }
+
 @media (prefers-reduced-motion: no-preference) {
   .surface-card { animation: rise .35s cubic-bezier(.23,1,.32,1) both; }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }

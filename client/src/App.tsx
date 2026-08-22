@@ -37,7 +37,7 @@ export default function App() {
       <LanguageProvider>
         <ThemeProvider defaultTheme="light" switchable>
           <TooltipProvider>
-            <Toaster richColors position="top-center" />
+            <Toaster richColors position="top-center" toastOptions={{ classNames: { toast: "vault-toast", title: "vault-toast-title", description: "vault-toast-description", actionButton: "vault-toast-action", cancelButton: "vault-toast-cancel" } }} />
             <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f6f5fa] text-sm text-muted-foreground dark:bg-[#11121a]">نجهز خزينتك...</div>}><Router /></Suspense>
           </TooltipProvider>
         </ThemeProvider>
